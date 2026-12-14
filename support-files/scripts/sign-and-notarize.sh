@@ -34,6 +34,10 @@ STATUS=""
 [[ "$POLL_INTERVAL" =~ ^[0-9]+([.][0-9]+)?$ ]] || fail "Invalid POLL_INTERVAL."
 [[ ! "$POLL_INTERVAL" =~ ^0+([.]0+)?$ ]] || fail "POLL_INTERVAL must be greater than zero."
 [[ "$REQUEST_TIMEOUT" =~ ^[0-9]+([.][0-9]+)?$ ]] || fail "Invalid REQUEST_TIMEOUT."
+http_proxy="${HTTP_PROXY:-${http_proxy:-}}"
+https_proxy="${HTTPS_PROXY:-${https_proxy:-$http_proxy}}"
+[[ -z "$http_proxy" ]] || export http_proxy
+[[ -z "$https_proxy" ]] || export https_proxy
 [[ -e "$1" ]] || fail "Input does not exist."
 INPUT="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
 INPUT_NAME="$(basename "$INPUT")"
