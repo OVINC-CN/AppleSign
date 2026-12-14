@@ -148,7 +148,9 @@ bash support-files/scripts/sign-and-notarize.sh \
   './MyApp-notarized.app'
 ```
 
-脚本会自动打包并跟进任务，完成后将结果解压到输出路径。输入名称需包含版本号，输出路径应尚不存在；保留脚本同目录的 `archive-helper.py`。DMG 的签名与 Staple 作用于 DMG 外层，其中的应用应预先完成签名。
+脚本会自动打包并跟进任务，完成后将结果解压到输出路径。输入名称需包含版本号，输出路径应尚不存在；保留脚本同目录的 `archive-helper.py`（或设置 `RESULT_HELPER_URL` 自动拉取）。DMG 的签名与 Staple 作用于 DMG 外层，其中的应用应预先完成签名。
+
+脚本支持通过代理访问签名服务、辅助脚本和制品 CDN，优先读取 `HTTPS_PROXY`/`https_proxy`，其次回退到 `HTTP_PROXY`/`http_proxy`，并保留 `NO_PROXY`/`no_proxy`。如需通过代理下载脚本本身，在下载命令中传入 `--proxy`（如 `curl -fsSL --proxy "$HTTPS_PROXY" -o sign-and-notarize.sh https://sign.example.com/helper/sign-and-notarize.sh`）。
 
 HTTP 客户端使用应用 Key 作为 Bearer 凭据。通过 `POST /openapi/v1/jobs` 的 multipart 字段 `file` 上传 ZIP，保存响应中的 `data.id`。调用 `GET /openapi/v1/jobs/{id}` 刷新状态，任务完成后请求 `GET /openapi/v1/jobs/{id}/artifact` 获取指向 CDN 的 302 跳转。接口定义可用同一凭据从 `GET /openapi/v1/openapi.json` 获取。
 

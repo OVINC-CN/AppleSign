@@ -286,7 +286,19 @@ def run_script(
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "SLEEP_LOG": str(tmp_path / "sleeps"),
     }
-    for name in ("POLL_INTERVAL", "RESULT_HELPER", "RESULT_HELPER_URL"):
+    for name in (
+        "POLL_INTERVAL",
+        "RESULT_HELPER",
+        "RESULT_HELPER_URL",
+        "HTTP_PROXY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+    ):
         environment.pop(name, None)
     environment.update(overrides)
     result = subprocess.run(
@@ -725,3 +737,72 @@ def test_unreadable_app_directory_is_not_silently_omitted(tmp_path, api_server):
         assert_no_staging(tmp_path)
     finally:
         resources.chmod(0o755)
+
+
+@pytest.mark.parametrize(
+    "env, expected_proxy",
+    [
+        ({"HTTP_PROXY": "http://http-proxy:8080"}, "http://http-proxy:8080"),
+        ({"http_proxy": "http://lower-http:8080"}, "http://lower-http:8080"),
+        (
+            {
+                "HTTPS_PROXY": "http://https-proxy:8080",
+                "HTTP_PROXY": "http://http-proxy:8080",
+            },
+            "http://https-proxy:8080",
+        ),
+        (
+            {
+                "https_proxy": "http://lower-https:8080",
+                "HTTP_PROXY": "http://http-proxy:8080",
+            },
+            "http://lower-https:8080",
+        ),
+    ],
+)
+def test_proxy_options_apply_to_all_requests_and_preserve_no_proxy(
+    tmp_path, api_server, env, expected_proxy
+):
+    url, _server = api_server("completed")
+    script = shutil.copyfile(SCRIPT, tmp_path / SCRIPT.name)
+    real_curl = shutil.which("curl")
+    assert real_curl is not None
+    curl_log = tmp_path / "curl.log"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    wrapper = bin_dir / "curl"
+    wrapper.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "args = sys.argv[1:]\n"
+        f"with open({str(curl_log)!r}, 'a') as f:\n"
+        "    f.write(json.dumps({'args': args, 'no_proxy': os.environ.get('NO_PROXY')}) + '\\n')\n"
+        "for key in ('HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy'):\n"
+        "    os.environ.pop(key, None)\n"
+        "filtered, i = [], 0\n"
+        "while i < len(args):\n"
+        "    if args[i] == '--proxy':\n"
+        "        i += 2\n"
+        "        continue\n"
+        "    filtered.append(args[i])\n"
+        "    i += 1\n"
+        f"os.execv({real_curl!r}, [{real_curl!r}, *filtered])\n"
+    )
+    wrapper.chmod(0o755)
+    result, output = run_script(
+        tmp_path,
+        url,
+        script=script,
+        RESULT_HELPER_URL=f"{url.removesuffix('/openapi/v1')}/helpers/archive-helper.py",
+        NO_PROXY="internal.example.com",
+        **env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert output.read_bytes() == ARTIFACT
+    calls = [json.loads(line) for line in curl_log.read_text().splitlines()]
+    assert len(calls) == 5
+    for call in calls:
+        idx = call["args"].index("--proxy")
+        assert call["args"][idx + 1] == expected_proxy
+        assert call["no_proxy"] == "internal.example.com"
+    assert_no_staging(tmp_path)
