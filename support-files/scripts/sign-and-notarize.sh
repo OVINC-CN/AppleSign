@@ -25,7 +25,7 @@ API_BASE_URL="${API_BASE_URL%/}"
 API_TOKEN="${API_TOKEN:-}"
 POLL_INTERVAL="${POLL_INTERVAL:-5}"
 REQUEST_TIMEOUT="${REQUEST_TIMEOUT:-0}"
-PROXY="${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}"
+CURL_RETRY_OPTIONS=(--retry 3 --retry-delay 2 --retry-all-errors)
 JOB_ID=""
 STATUS=""
 [[ -n "$API_TOKEN" ]] || fail "API_TOKEN is required."
@@ -34,8 +34,10 @@ STATUS=""
 [[ "$POLL_INTERVAL" =~ ^[0-9]+([.][0-9]+)?$ ]] || fail "Invalid POLL_INTERVAL."
 [[ ! "$POLL_INTERVAL" =~ ^0+([.]0+)?$ ]] || fail "POLL_INTERVAL must be greater than zero."
 [[ "$REQUEST_TIMEOUT" =~ ^[0-9]+([.][0-9]+)?$ ]] || fail "Invalid REQUEST_TIMEOUT."
-CURL_OPTIONS=(--connect-timeout 10 --retry 3 --retry-delay 2 --retry-all-errors --max-time "$REQUEST_TIMEOUT")
-[[ -z "$PROXY" ]] || CURL_OPTIONS+=(--proxy "$PROXY")
+http_proxy="${HTTP_PROXY:-${http_proxy:-}}"
+https_proxy="${HTTPS_PROXY:-${https_proxy:-$http_proxy}}"
+[[ -z "$http_proxy" ]] || export http_proxy
+[[ -z "$https_proxy" ]] || export https_proxy
 [[ -e "$1" ]] || fail "Input does not exist."
 INPUT="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
 INPUT_NAME="$(basename "$INPUT")"
@@ -72,7 +74,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 if [[ ! -f "$RESULT_HELPER" ]]; then
   RESULT_HELPER="$WORK_DIR/archive-helper.py"
-  curl --fail --location --silent --show-error "${CURL_OPTIONS[@]}" \
+  curl --fail --location --silent --show-error --connect-timeout 10 \
+    "${CURL_RETRY_OPTIONS[@]}" --max-time "$REQUEST_TIMEOUT" \
     --output "$RESULT_HELPER" -- "$RESULT_HELPER_URL" ||
     fail "Could not download helper from RESULT_HELPER_URL."
   [[ -s "$RESULT_HELPER" ]] || fail "Downloaded helper is empty."
@@ -85,7 +88,8 @@ RESPONSE="$WORK_DIR/response.json"
 perform() {
   local destination="$1" response
   shift
-  if ! response="$(curl --silent --show-error "${CURL_OPTIONS[@]}" \
+  if ! response="$(curl --silent --show-error --connect-timeout 10 \
+    "${CURL_RETRY_OPTIONS[@]}" --max-time "$REQUEST_TIMEOUT" \
     --header "Authorization: Bearer $API_TOKEN" \
     --output "$destination" --write-out '%{http_code}\n%{redirect_url}' "$@")"; then
     fail "Network/transfer error."
@@ -156,7 +160,8 @@ if [[ "$HTTP_CODE" != 302 ]]; then
 fi
 [[ "$REDIRECT_URL" =~ ^https?:// ]] || fail "Invalid CDN redirect URL."
 # A separate curl invocation guarantees the CDN never receives the API Bearer token.
-if ! HTTP_CODE="$(curl --silent --show-error "${CURL_OPTIONS[@]}" --location --max-redirs 5 \
+if ! HTTP_CODE="$(curl --silent --show-error --connect-timeout 10 \
+  "${CURL_RETRY_OPTIONS[@]}" --max-time "$REQUEST_TIMEOUT" --location --max-redirs 5 \
   --proto '=http,https' --proto-redir '=http,https' \
   --output "$DOWNLOAD" --write-out '%{http_code}' -- "$REDIRECT_URL")"; then
   fail "Network/transfer error while downloading from CDN."
